@@ -1,0 +1,9 @@
+{
+  "private": true,
+  "type": "commonjs",
+  "dependencies": {
+    "express": "^4.21.0",
+    "@opentelemetry/sdk-node": "^0.57.0",
+    "@opentelemetry/auto-instrumentations-node": "^0.54.0"
+  }
+}

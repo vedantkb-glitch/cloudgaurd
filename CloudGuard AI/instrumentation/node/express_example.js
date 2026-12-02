@@ -1,0 +1,11 @@
+const express=require('express');
+const {NodeSDK}=require('@opentelemetry/sdk-node');
+const {getNodeAutoInstrumentations}=require('@opentelemetry/auto-instrumentations-node');
+const app=express(); let requests=0, exceptions=0, four=0, five=0;
+const sdk=new NodeSDK({instrumentations:[getNodeAutoInstrumentations()]}); sdk.start();
+app.use((req,res,next)=>{ requests++; const original=res.end; res.end=function(...args){ if(res.statusCode>=400&&res.statusCode<500)four++; if(res.statusCode>=500)five++; return original.apply(this,args); }; next(); });
+app.get('/',(req,res)=>res.json({ok:true}));
+app.use((err,req,res,next)=>{exceptions++; res.status(500).json({error:'internal'});});
+const base=process.env.CLOUDGUARD_URL.replace(/\/$/,''); const token=process.env.CLOUDGUARD_INSTRUMENTATION_TOKEN;
+setInterval(async()=>{const payload={requests_per_min:requests*2,exceptions,http_4xx:four,http_5xx:five,runtime:'node',framework:'express'}; requests=exceptions=four=five=0; try{await fetch(base+'/application/telemetry',{method:'POST',headers:{'content-type':'application/json','authorization':`Bearer ${token}`},body:JSON.stringify(payload)});}catch(e){console.error('CloudGuard telemetry failed',e.message);}},30000);
+app.listen(process.env.PORT||3000);

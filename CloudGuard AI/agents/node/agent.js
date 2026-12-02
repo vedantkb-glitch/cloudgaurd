@@ -1,0 +1,14 @@
+// CloudGuard AI Node.js host telemetry agent. Node 18+.
+const os = require('node:os');
+const fs = require('node:fs');
+const { setTimeout: sleep } = require('node:timers/promises');
+const BASE = (process.env.CLOUDGUARD_URL || '').replace(/\/$/, '');
+const TOKEN = process.env.CLOUDGUARD_TOKEN;
+const INTERVAL = Math.max(5000, Number(process.env.CLOUDGUARD_INTERVAL || 30000));
+if (!BASE || !TOKEN) throw new Error('Set CLOUDGUARD_URL and CLOUDGUARD_TOKEN');
+function cpuSnapshot() { return os.cpus().map(c => ({ idle: c.times.idle, total: Object.values(c.times).reduce((a,b)=>a+b,0) })); }
+function cpuPercent(before, after) { let idle=0,total=0; after.forEach((c,i)=>{ idle += c.idle-before[i].idle; total += c.total-before[i].total; }); return total ? Math.max(0,Math.min(100,(1-idle/total)*100)) : null; }
+function diskUsage() { try { const stat = fs.statfsSync(process.platform === 'win32' ? process.env.SystemDrive + '\\' : '/'); return stat.blocks ? 100 * (1 - stat.bfree / stat.blocks) : null; } catch { return null; } }
+function networkCounters() { if (process.platform !== 'linux') return null; try { let recv=0, sent=0; for (const line of fs.readFileSync('/proc/net/dev','utf8').split('\n').slice(2)) { const parts=line.trim().split(/\s+/); if (parts.length >= 10 && !parts[0].startsWith('lo:')) { recv += Number(parts[1]) || 0; sent += Number(parts[9]) || 0; } } return { recv, sent }; } catch { return null; } }
+async function send(payload) { const r = await fetch(`${BASE}/agent/telemetry`, { method:'POST', headers:{'content-type':'application/json','authorization':`Bearer ${TOKEN}`}, body:JSON.stringify(payload), signal:AbortSignal.timeout(10000) }); if (!r.ok) throw new Error(`Telemetry API returned ${r.status}: ${await r.text()}`); }
+(async()=>{ let prevCpu=cpuSnapshot(), prevNet=networkCounters(), prevAt=Date.now(); let running=true; const stop=()=>{running=false;}; process.on('SIGINT',stop); process.on('SIGTERM',stop); while(running) { await sleep(1000); const now=Date.now(), seconds=Math.max((now-prevAt)/1000,1), curCpu=cpuSnapshot(), net=networkCounters(); const payload={cpu:cpuPercent(prevCpu,curCpu),memory:100*(1-os.freemem()/os.totalmem()),disk:diskUsage(),network_in:prevNet&&net?Math.max(0,net.recv-prevNet.recv)/seconds:null,network_out:prevNet&&net?Math.max(0,net.sent-prevNet.sent)/seconds:null,requests_per_min:null,exceptions:null,disk_read:null,disk_write:null,uptime:os.uptime(),host_info:JSON.stringify({hostname:os.hostname(),platform:os.platform(),release:os.release(),node:process.version}),logs:`host=${os.hostname()} platform=${os.platform()} node=${process.version}`}; try { await send(payload); console.log('CloudGuard telemetry sent'); } catch(e) { console.error('CloudGuard telemetry failed:',e.message); } prevCpu=curCpu; prevNet=net; prevAt=now; await sleep(Math.max(4000,INTERVAL-1000)); } })().catch(e=>{console.error(e);process.exit(1)});
